@@ -14,17 +14,19 @@ Need clang-r547379:[download](https://android.googlesource.com/platform/prebuilt
 1. Support KernelSU(BakaSU) + SUSFS v2.4.0
 2. Backport Xbox and Playstation Input
 3. Droidspaces-OSS support (full Linux containers via LXC)
-4. Built-in TCP BBR + fq (opt-in at runtime), Cortex-A55 tuned build, zram lz4 default, swappiness up to 200 (All patch by 1992Ade)
+4. Cortex-A55 tuned build, zram lz4 default, swappiness up to 200 (All patch by 1992Ade)
 5. More ...
 
 ### Devices Support
-1. ursa version for Xiaomi MI 8 EE (This model is sold exclusively in mainland China.)
-2. dipper version for Xiaomi MI 8 Standard Version
+1. ursa version for Xiaomi MI 8 EE (This model is sold exclusively in mainland China.)  
+2. dipper version for Xiaomi MI 8 Standard Version  
+3. equuleus version for Xiaomi MI 8 Pro Version  
 
 # Credits and Acknowledgments
-- LineageOS — For the original Xiaomi SDM845 kernel source and device support.
-- osm0sis — For AnyKernel3.
-- tiann/KernelSU — KSU main repo.
-- JackA1ltman — Thanks to him, porting non-GKI kernels has become easier.
-- ravindu644 — For Droidspaces.
-- 1992Ade — An excellent maintainer of the Xiaomi SDM845 kernel.
+- LineageOS — For the original Xiaomi SDM845 kernel source and device support.  
+- osm0sis — For AnyKernel3.  
+- tiann/KernelSU — KSU main repo.  
+- BakaSU — A KSU fork of support old devices.  
+- JackA1ltman — Thanks to him, porting non-GKI kernels has become easier.  
+- ravindu644 — For Droidspaces.  
+- 1992Ade — An excellent maintainer of the Xiaomi SDM845 kernel.  

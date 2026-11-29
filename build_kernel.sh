@@ -26,7 +26,7 @@ start_time_sum=$(date +%s)
 
 
 # define the device
-read -p "Please enter the version keyword (A/a is URSA version.B/b is DIPPER version.): " version
+read -p "Please enter the version keyword (A/a is URSA version.B/b is DIPPER version.C/c is equuleus version): " version
 
 if [ "$version" == "" ]; then
     echo "No version specified. Exiting."
@@ -41,6 +41,10 @@ case $version in
         make ARCH=arm64 O=out CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 vendor/xiaomi/mi845_defconfig vendor/xiaomi/extra.config vendor/xiaomi/dipper.config
 		device_name=dipper
     	;;
+	[Cc]*)
+		make ARCH=arm64 O=out CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 vendor/xiaomi/mi845_defconfig vendor/xiaomi/extra.config vendor/xiaomi/equuleus.config
+		device_name=equuleus
+		;;
 	*)
         echo "Invalid option. Exiting."
         exit 1
