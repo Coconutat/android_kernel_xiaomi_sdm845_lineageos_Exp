@@ -861,8 +861,17 @@ static int show_smap(struct seq_file *m, void *v, int is_pid)
 	}
 
 #ifdef CONFIG_KSU_SUSFS_SUS_MAP
-	if (vma->vm_file && SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file)))
-		return 0;
+	if (vma->vm_file && SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file))) {
+		if (!rollup_mode) {
+			m_cache_vma(m, vma);
+			return 0;
+		}
+		if (!last_vma) {
+			m_cache_vma(m, vma);
+			return SEQ_SKIP;
+		}
+		goto skip_sus_map_walk;
+	}
 #endif
 
 	smaps_walk.private = mss;
@@ -895,6 +904,9 @@ static int show_smap(struct seq_file *m, void *v, int is_pid)
 	/* mmap_sem is held in m_start */
 	walk_page_vma(vma, &smaps_walk);
 
+#ifdef CONFIG_KSU_SUSFS_SUS_MAP
+skip_sus_map_walk:
+#endif
 	if (!rollup_mode) {
 		show_map_vma(m, vma, is_pid);
 	} else if (last_vma) {

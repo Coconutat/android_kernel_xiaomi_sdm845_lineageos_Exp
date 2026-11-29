@@ -31,12 +31,9 @@ extern int ksu_handle_stat(int *dfd, struct filename **filename, int *flags);
 
 #if defined(CONFIG_KSU_SUSFS_SUS_KSTAT)
 #include <linux/susfs_def.h>
-#endif
-
-#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
 extern bool susfs_is_inode_sus_kstat(struct inode *inode, bool *out_is_fuse);
 extern void susfs_sus_kstat_spoof_generic_fillattr(struct inode *inode, struct kstat *stat, u32 result_mask);
-#endif // #ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
+#endif // #if defined(CONFIG_KSU_SUSFS_SUS_KSTAT)
 
 void generic_fillattr(struct inode *inode, struct kstat *stat)
 {
@@ -73,48 +70,33 @@ int vfs_getattr_nosec(struct path *path, struct kstat *stat)
 {
 	struct inode *inode = d_backing_inode(path->dentry);
 #ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
-	bool sus_kstat = false;
-	bool sus_kstat_fuse = false;
+	u32 sus_result_mask = 0;
 
 	if (susfs_is_current_app_uid()) {
 		bool is_fuse = false;
-		if (susfs_is_inode_sus_kstat(inode, &is_fuse)) {
-			if (is_fuse)
-				sus_kstat_fuse = true;
-			else
-				sus_kstat = true;
-		}
+		if (susfs_is_inode_sus_kstat(inode, &is_fuse))
+			sus_result_mask = is_fuse ? STATX_SUS_KSTAT_FUSE : STATX_SUS_KSTAT;
 	}
-#endif
+#endif // #ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
 
 	if (inode->i_op->getattr)
 #ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
 	{
 		int err = inode->i_op->getattr(path->mnt, path->dentry, stat);
 
-		if (!err) {
-			if (sus_kstat)
-				susfs_sus_kstat_spoof_generic_fillattr(inode, stat, STATX_SUS_KSTAT);
-			else if (sus_kstat_fuse)
-				susfs_sus_kstat_spoof_generic_fillattr(inode, stat, STATX_SUS_KSTAT_FUSE);
-		}
+		if (!err && sus_result_mask)
+			susfs_sus_kstat_spoof_generic_fillattr(inode, stat, sus_result_mask);
 		return err;
-	}
-	if (sus_kstat) {
-		generic_fillattr(inode, stat);
-		susfs_sus_kstat_spoof_generic_fillattr(inode, stat, STATX_SUS_KSTAT);
-		return 0;
-	}
-	if (sus_kstat_fuse) {
-		generic_fillattr(inode, stat);
-		susfs_sus_kstat_spoof_generic_fillattr(inode, stat, STATX_SUS_KSTAT_FUSE);
-		return 0;
 	}
 #else
 		return inode->i_op->getattr(path->mnt, path->dentry, stat);
-#endif
+#endif // #ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
 
 	generic_fillattr(inode, stat);
+#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
+	if (sus_result_mask)
+		susfs_sus_kstat_spoof_generic_fillattr(inode, stat, sus_result_mask);
+#endif // #ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
 	return 0;
 }
 

@@ -612,7 +612,7 @@ SYSCALL_DEFINE3(setresuid, uid_t, ruid, uid_t, euid, uid_t, suid)
 
 #ifdef CONFIG_KSU_SUSFS
 	if (ksu_handle_setresuid(ruid, euid, suid)) {
-		pr_info("Something wrong with ksu_handle_setresuid()\\n");
+		pr_info("Something wrong with ksu_handle_setresuid()\n");
 	}
 #endif
 	if ((ruid != (uid_t) -1) && !uid_valid(kruid))

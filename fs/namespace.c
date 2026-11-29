@@ -157,28 +157,22 @@ static int mnt_alloc_group_id(struct mount *mnt)
 
 #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
 	if (susfs_is_current_ksu_domain()) {
-		if (!ida_pre_get(&mnt_group_ida, GFP_KERNEL))
-			return -ENOMEM;
-		res = ida_get_new_above(&mnt_group_ida,
-					DEFAULT_KSU_MNT_GROUP_ID,
-					&mnt->mnt_group_id);
-		goto bypass_orig_flow;
+		do {
+			if (!ida_pre_get(&mnt_group_ida, GFP_KERNEL))
+				return -ENOMEM;
+			res = ida_get_new_above(&mnt_group_ida,
+						DEFAULT_KSU_MNT_GROUP_ID,
+						&mnt->mnt_group_id);
+		} while (res == -EAGAIN);
+		return res;
 	}
-
-	if (!ida_pre_get(&mnt_group_ida, GFP_KERNEL))
-		return -ENOMEM;
-	res = ida_get_new_above(&mnt_group_ida,
-				mnt_group_start,
-				&mnt->mnt_group_id);
-bypass_orig_flow:
-#else
+#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
 	if (!ida_pre_get(&mnt_group_ida, GFP_KERNEL))
 		return -ENOMEM;
 
 	res = ida_get_new_above(&mnt_group_ida,
 				mnt_group_start,
 				&mnt->mnt_group_id);
-#endif
 	if (!res)
 		mnt_group_start = mnt->mnt_group_id + 1;
 
@@ -293,17 +287,31 @@ out_free_cache:
 /* A copy of alloc_vfsmnt() but allocates the fake mnt_id for mount
  * that is mounted or single cloned by ksu process
  */
+static int susfs_mnt_alloc_ksu_id(struct mount *mnt)
+{
+	int res;
+
+retry:
+	if (!ida_pre_get(&mnt_id_ida, GFP_KERNEL))
+		return -ENOMEM;
+	spin_lock(&mnt_id_lock);
+	res = ida_get_new_above(&mnt_id_ida, DEFAULT_KSU_MNT_ID, &mnt->mnt_id);
+	spin_unlock(&mnt_id_lock);
+	if (res == -EAGAIN)
+		goto retry;
+
+	return res;
+}
+
 static struct mount *susfs_alloc_non_unshare_ksu_vfsmnt(const char *name)
 {
 	struct mount *mnt = kmem_cache_zalloc(mnt_cache, GFP_KERNEL);
 	int res;
 
 	if (mnt) {
-		res = ida_simple_get(&mnt_id_ida, DEFAULT_KSU_MNT_ID, 0, GFP_KERNEL);
-		if (res < 0)
+		res = susfs_mnt_alloc_ksu_id(mnt);
+		if (res)
 			goto out_free_cache;
-
-		mnt->mnt_id = res;
 
 		if (name) {
 			mnt->mnt_devname = kstrdup_const(name,
