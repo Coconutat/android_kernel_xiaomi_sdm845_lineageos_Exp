@@ -27,9 +27,10 @@ If you need use ZRAM, you should install some SWAP/ZRAM modules.
 Such as:
 - [ZRAM-Module](https://github.com/FurLC/ZRAM-Module)
 - [SwapBoost-Pro](https://github.com/yadavnikhil03/SwapBoost-Pro)
-- [ZRAM-SWAP-Optimizer](https://github.com/zwajton/ZRAM-SWAP-Optimizer)
+- [ZRAM-SWAP-Optimizer](https://github.com/zwajton/ZRAM-SWAP-Optimizer)  
+**These are just examples; you can search for the modules that are truly suitable for your needs.**
 
-# Credits and Acknowledgments
+## Credits and Acknowledgments
 - LineageOS — For the original Xiaomi SDM845 kernel source and device support.  
 - osm0sis — For AnyKernel3.  
 - tiann/KernelSU — KSU main repo.  
