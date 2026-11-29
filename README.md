@@ -22,6 +22,13 @@ Need clang-r547379:[download](https://android.googlesource.com/platform/prebuilt
 2. dipper version for Xiaomi MI 8 Standard Version  
 3. equuleus version for Xiaomi MI 8 Pro Version  
 
+### About ZRAM
+If you need use ZRAM, you should install some SWAP/ZRAM modules.  
+Such as:
+- [ZRAM-Module](https://github.com/FurLC/ZRAM-Module)
+- [SwapBoost-Pro](https://github.com/yadavnikhil03/SwapBoost-Pro)
+- [ZRAM-SWAP-Optimizer](https://github.com/zwajton/ZRAM-SWAP-Optimizer)
+
 # Credits and Acknowledgments
 - LineageOS — For the original Xiaomi SDM845 kernel source and device support.  
 - osm0sis — For AnyKernel3.  
