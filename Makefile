@@ -547,6 +547,9 @@ CLANG_FLAGS	+= -Werror=unknown-warning-option
 CLANG_FLAGS	+= $(call cc-option, -Wno-misleading-indentation)
 CLANG_FLAGS	+= $(call cc-option, -Wno-bool-operation)
 KBUILD_CFLAGS	+= $(CLANG_FLAGS)
+# Tune for the Snapdragon 845 Kryo 385 (4x Cortex-A75 + 4x Cortex-A55).
+# Must come after CLANG_FLAGS so cc-option probes still see the full flag set.
+KBUILD_CFLAGS	+= -mcpu=cortex-a55
 KBUILD_AFLAGS	+= $(CLANG_FLAGS)
 endif
 
