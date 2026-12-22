@@ -132,3 +132,6 @@ drivers/kernelsu
 tools/AnyKernel3
 out/
 SDK
+Baseband-guard
+security/baseband-guard
+security/selinux/include/bbg_tracing.h
