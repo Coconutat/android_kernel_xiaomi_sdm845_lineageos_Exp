@@ -15,7 +15,8 @@ Need clang-r547379:[download](https://android.googlesource.com/platform/prebuilt
 2. Backport Xbox and Playstation Input
 3. Droidspaces-OSS support (full Linux containers via LXC)
 4. Cortex-A55 tuned build, zram lz4 default, swappiness up to 200 (All patch by 1992Ade)
-5. More ...
+5. Add nomount and Baseband-guard
+6. More ...
 
 ### Devices Support
 1. ursa version for Xiaomi MI 8 EE (This model is sold exclusively in mainland China.)  
