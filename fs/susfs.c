@@ -62,13 +62,14 @@ extern struct vfsmount *susfs_get_non_sus_vfsmnt_from_vfsmnt(struct vfsmount *vf
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 12, 0)
 static inline void *susfs_kvmalloc(size_t size, gfp_t flags)
 {
+	gfp_t kmalloc_flags = flags;
 	void *p;
 
-	p = kmalloc(size, flags);
+	if (size > PAGE_SIZE)
+		kmalloc_flags |= __GFP_NOWARN | __GFP_NORETRY;
+	p = kmalloc(size, kmalloc_flags);
 	if (!p)
-		p = vmalloc(size);
-	if (p && (flags & __GFP_ZERO))
-		memset(p, 0, size);
+		p = (flags & __GFP_ZERO) ? vzalloc(size) : vmalloc(size);
 	return p;
 }
 #endif
@@ -92,6 +93,7 @@ static DEFINE_HASHTABLE(SUS_TYPE_HLIST, 10);
 
 struct st_susfs_sus_type_hlist {
 	struct hlist_node                       node;
+	u32                                     type_value;
 };
 
 int susfs_add_sus_type(const char *secctx, u32 type_value) {
@@ -101,10 +103,12 @@ int susfs_add_sus_type(const char *secctx, u32 type_value) {
 
 	mutex_lock(&susfs_mutex_lock_sus_type);
 	hash_for_each_possible_safe(SUS_TYPE_HLIST, tmp_entry, tmp_hlist_node, node, type_value) {
-		SUSFS_LOGE("secctx '%s', type_value '%u', was added before already\n",
-			secctx, type_value);
-		err = -EINVAL;
-		goto unlock;
+		if (tmp_entry->type_value == type_value) {
+			SUSFS_LOGE("secctx '%s', type_value '%u', was added before already\n",
+				secctx, type_value);
+			err = -EINVAL;
+			goto unlock;
+		}
 	}
 
 	new_entry = kzalloc(sizeof(struct st_susfs_sus_type_hlist), GFP_KERNEL);
@@ -113,6 +117,7 @@ int susfs_add_sus_type(const char *secctx, u32 type_value) {
 		goto unlock;
 	}
 
+	new_entry->type_value = type_value;
 	hash_add_rcu(SUS_TYPE_HLIST, &new_entry->node, type_value);
 	SUSFS_LOGI_RL("secctx '%s', type '%u', has been added to SUS_TYPE_HLIST\n",
 					secctx, type_value);
@@ -125,13 +130,14 @@ bool susfs_is_sus_type_rcu(u32 type_value) {
 	struct st_susfs_sus_type_hlist *entry = NULL;
 
 	hash_for_each_possible_rcu(SUS_TYPE_HLIST, entry, node, type_value) {
-		return true;
+		if (entry->type_value == type_value)
+			return true;
 	}
 	return false;
 }
 
 static DEFINE_MUTEX(susfs_mutex_lock_sus_avd_allowed_hlist);
-static DEFINE_HASHTABLE(SUS_AVD_ALLOWED_HLIST, 18);
+static DEFINE_HASHTABLE(SUS_AVD_ALLOWED_HLIST, 16);
 
 struct susfs_sus_av_rule {
 	struct hlist_node node;
@@ -141,18 +147,13 @@ struct susfs_sus_av_rule {
 	u32 orig_avd_allowed;
 };
 
-static inline u32 susfs_av_rule_hash(u32 ssid, u32 tsid, u16 tclass)
+static inline u32 susfs_av_rule_hash(u32 ssid, u32 tsid, u32 tclass)
 {
-	u32 h;
+	u32 h = ssid ^ rol32(tsid, 13) ^ rol32((u32)tclass, 23);
 
-	h = hash_32(ssid, 32);
-	h ^= rol32(hash_32(tsid, 32), 13);
-	h ^= rol32(hash_32((u32)tclass, 32), 19);
-
-	h += h << 13;
-	h ^= h >> 7;
-	h += h << 17;
-	h ^= h >> 5;
+	h ^= h >> 16;
+	h *= 0x85ebca6b;
+	h ^= h >> 13;
 
 	return h;
 }
@@ -166,12 +167,6 @@ int susfs_add_sus_avd_allowed_by_type(u32 s_type, u32 t_type, u32 c_type, u32 or
 
 	mutex_lock(&susfs_mutex_lock_sus_avd_allowed_hlist);
 
-	entry = kzalloc(sizeof(*entry), GFP_ATOMIC);
-	if (!entry) {
-		err = -ENOMEM;
-		goto unlock;
-	}
-
 	key = susfs_av_rule_hash(s_type, t_type, c_type);
 	hash_for_each_possible_safe(SUS_AVD_ALLOWED_HLIST, tmp_entry, tmp_hlist_node, node, key) {
 		if (tmp_entry->s_type == s_type &&
@@ -179,16 +174,20 @@ int susfs_add_sus_avd_allowed_by_type(u32 s_type, u32 t_type, u32 c_type, u32 or
 		    tmp_entry->c_type == c_type)
 		{
 			// Do not apply any new orig_avd_allowed for matched entry.
-			kfree(entry);
 			goto unlock;
 		}
+	}
+
+	entry = kzalloc(sizeof(*entry), GFP_ATOMIC);
+	if (!entry) {
+		err = -ENOMEM;
+		goto unlock;
 	}
 
 	entry->s_type = s_type;
 	entry->t_type = t_type;
 	entry->c_type = c_type;
 	entry->orig_avd_allowed = orig_avd_allowed;
-
 
 	hash_add_rcu(SUS_AVD_ALLOWED_HLIST, &entry->node, key);
 	SUSFS_LOGI_RL("av_rule '%u %u %u %u' has been added to SUS_AVD_ALLOWED_HLIST\n",
@@ -198,6 +197,7 @@ unlock:
 	return err;
 }
 
+/* callers must be within RCU read-side critical section. */
 void susfs_spoof_avd_allowed_rcu(u32 s_type, u32 t_type, u32 c_type, u32 *avd_allowed)
 {
 	struct susfs_sus_av_rule *entry;
@@ -222,6 +222,7 @@ void susfs_spoof_avd_allowed_rcu(u32 s_type, u32 t_type, u32 c_type, u32 *avd_al
  * susfs_restore_creds() afterwards.
  * Returns the original credentials on success, NULL on failure.
  */
+#if defined(CONFIG_KSU_SUSFS_SUS_PATH) || defined(CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER)
 static struct cred *susfs_switch_to_ksu_domain(void) {
 	struct cred *orig_cred = NULL;
 	struct cred *cred = NULL;
@@ -262,6 +263,7 @@ static void susfs_restore_creds(struct cred *orig_cred) {
 
 	commit_creds(orig_cred);
 }
+#endif // #if defined(CONFIG_KSU_SUSFS_SUS_PATH) || defined(CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER)
 
 /* sus_path */
 #ifdef CONFIG_KSU_SUSFS_SUS_PATH
@@ -1264,7 +1266,8 @@ void susfs_sus_kstat_spoof_generic_fillattr(struct inode *inode, struct kstat *s
 out_spoof_kstat:
 	rcu_read_lock();
 	hash_for_each_possible_rcu(SUS_KSTAT_HLIST, entry, node, target_ino) {
-		if (entry->target_dev == target_dev &&
+		if (entry->target_ino == target_ino &&
+			entry->target_dev == target_dev &&
 			entry->is_fuse == is_fuse)
 		{
 			SUSFS_LOGI("spoofing kstat for vfs_getattr_nosec, target_ino: %lu, target_dev: %u\n",
@@ -1333,7 +1336,8 @@ void susfs_sus_kstat_spoof_show_map_vma(struct inode *inode, dev_t *out_dev, uns
 out_spoof_kstat:
 	rcu_read_lock();
 	hash_for_each_possible_rcu(SUS_KSTAT_HLIST, entry, node, target_ino) {
-		if (entry->target_dev == target_dev &&
+		if (entry->target_ino == target_ino &&
+			entry->target_dev == target_dev &&
 			entry->is_fuse == is_fuse)
 		{
 			SUSFS_LOGI("spoofing kstat for show_map_vma, target_ino: %lu, target_dev: %u\n", target_ino, target_dev);
@@ -1355,7 +1359,9 @@ int susfs_sus_kstat_spoof_vfs_statfs(struct inode *inode, struct kstatfs *buf, b
 
 	rcu_read_lock();
 	hash_for_each_possible_rcu(SUS_KSTAT_HLIST, entry, node, target_inode->i_ino) {
-		if (entry->target_dev == inode->i_sb->s_dev)
+		if (entry->target_ino == target_inode->i_ino &&
+			entry->target_dev == target_inode->i_sb->s_dev &&
+			entry->is_fuse == *is_fuse)
 		{
 			SUSFS_LOGI("spoofing kstat for vfs_statfs, target_ino: %lu, target_dev: %u\n", target_inode->i_ino, target_inode->i_sb->s_dev);
 			memcpy(buf, &entry->spoofed_kstatfs, sizeof(struct kstatfs));
@@ -1372,7 +1378,8 @@ void susfs_sus_kstat_spoof_inotify_fdinfo(unsigned long *out_target_ino, dev_t *
 
 	rcu_read_lock();
 	hash_for_each_possible_rcu(SUS_KSTAT_HLIST, entry, node, *out_target_ino) {
-		if (entry->target_dev == *out_target_dev)
+		if (entry->target_ino == *out_target_ino &&
+			entry->target_dev == *out_target_dev)
 		{
 			SUSFS_LOGI("spoofing kstat for inotify_fdinfo, target_ino: %lu, target_dev: %u\n", *out_target_ino, *out_target_dev);
 			*out_target_ino = entry->info.spoofed_ino;
@@ -1389,7 +1396,8 @@ void susfs_sus_kstat_spoof_proc_fd_seq_show(int *out_target_mnt_id, unsigned lon
 
 	rcu_read_lock();
 	hash_for_each_possible_rcu(SUS_KSTAT_HLIST, entry, node, *out_target_ino) {
-		if (entry->target_dev == target_dev)
+		if (entry->target_ino == *out_target_ino &&
+			entry->target_dev == target_dev)
 		{
 			SUSFS_LOGI("spoofing kstat for proc_fd_seq_show, target_ino: %lu, target_dev: %u\n", *out_target_ino, target_dev);
 			*out_target_mnt_id = entry->spoofed_mnt_id;
@@ -1626,6 +1634,24 @@ void susfs_add_open_redirect(void __user **user_info) {
 		goto out_path_put_target_path;
 	}
 
+	{
+		struct dentry *parent_dentry = dget_parent(target_path.dentry);
+		struct inode *parent_inode = d_backing_inode(parent_dentry);
+		struct inode *root_inode = target_inode->i_sb->s_root ?
+			d_backing_inode(target_inode->i_sb->s_root) : NULL;
+		bool has_atomic_open =
+			(parent_inode && parent_inode->i_op && parent_inode->i_op->atomic_open) ||
+			(target_inode->i_op && target_inode->i_op->atomic_open) ||
+			(root_inode && root_inode->i_op && root_inode->i_op->atomic_open);
+
+		dput(parent_dentry);
+		if (has_atomic_open) {
+			SUSFS_LOGE("atomic_open fs is not supported for open_redirect feature\n");
+			info.err = -EOPNOTSUPP;
+			goto out_path_put_target_path;
+		}
+	}
+
 	new_entry_target = kzalloc(sizeof(struct st_susfs_open_redirect_hlist), GFP_KERNEL);
 	if (!new_entry_target) {
 		info.err = -ENOMEM;
@@ -1734,6 +1760,7 @@ struct filename *susfs_open_redirect_spoof_do_sys_openat(struct inode *inode) {
 
 	hash_for_each_possible_rcu(OPEN_REDIRECT_HLIST, entry, node, inode->i_ino) {
 		if (!entry->reversed_lookup_only &&
+			entry->target_ino == inode->i_ino &&
 			entry->target_dev == inode->i_sb->s_dev)
 		{
 			switch(entry->info.uid_scheme) {
@@ -1778,22 +1805,16 @@ int susfs_open_redirect_spoof_vfs_readlink(struct inode *inode, char __user *buf
 
 	hash_for_each_possible_rcu(OPEN_REDIRECT_HLIST, entry, node, inode->i_ino) {
 		if (entry->reversed_lookup_only &&
+			entry->target_ino == inode->i_ino &&
 			entry->target_dev == inode->i_sb->s_dev)
 		{
+			int len;
+
 			SUSFS_LOGI("spoof path '%s' to '%s'\n",
 					entry->info.target_pathname, entry->info.redirected_pathname);
-			if (strlen(entry->info.redirected_pathname) >= buflen) {
-				SUSFS_LOGE("buflen not big enough\n");
-				srcu_read_unlock(&susfs_srcu_open_redirect, srcu_idx);
-				return -ENAMETOOLONG;
-			}
-			if (copy_to_user(buffer, entry->info.redirected_pathname, strlen(entry->info.redirected_pathname))) {
-				SUSFS_LOGE("copy_to_user() failed\n");
-				srcu_read_unlock(&susfs_srcu_open_redirect, srcu_idx);
-				return -EFAULT;
-			}
+			len = readlink_copy(buffer, buflen, entry->info.redirected_pathname);
 			srcu_read_unlock(&susfs_srcu_open_redirect, srcu_idx);
-			return 0;
+			return len;
 		}
 	}
 	srcu_read_unlock(&susfs_srcu_open_redirect, srcu_idx);
@@ -1804,18 +1825,20 @@ int susfs_open_redirect_spoof_do_proc_readlink(struct inode *inode, char *tmp_bu
 	struct st_susfs_open_redirect_hlist *entry = NULL;
 	int srcu_idx = srcu_read_lock(&susfs_srcu_open_redirect);
 
+	if (buflen <= 0) {
+		srcu_read_unlock(&susfs_srcu_open_redirect, srcu_idx);
+		return -EINVAL;
+	}
+
 	hash_for_each_possible_rcu(OPEN_REDIRECT_HLIST, entry, node, inode->i_ino) {
 		if (entry->reversed_lookup_only &&
+			entry->target_ino == inode->i_ino &&
 			entry->target_dev == inode->i_sb->s_dev)
 		{
 			SUSFS_LOGI("spoof path '%s' to '%s'\n",
 					entry->info.target_pathname, entry->info.redirected_pathname);
-			if (strlen(entry->info.redirected_pathname) >= buflen) {
-				SUSFS_LOGE("buflen not big enough\n");
-				srcu_read_unlock(&susfs_srcu_open_redirect, srcu_idx);
-				return -ENAMETOOLONG;
-			}
-			strscpy(tmp_buf, entry->info.redirected_pathname, SUSFS_MAX_LEN_PATHNAME - 1);
+			strscpy(tmp_buf, entry->info.redirected_pathname,
+					min_t(size_t, buflen, SUSFS_MAX_LEN_PATHNAME));
 			srcu_read_unlock(&susfs_srcu_open_redirect, srcu_idx);
 			return 0;
 		}
@@ -1835,6 +1858,7 @@ int susfs_open_redirect_spoof_show_map_vma_srcu(struct inode *inode, unsigned lo
 
 	hash_for_each_possible_rcu(OPEN_REDIRECT_HLIST, entry, node, inode->i_ino) {
 		if (entry->reversed_lookup_only &&
+			entry->target_ino == inode->i_ino &&
 			entry->target_dev == inode->i_sb->s_dev)
 		{
 			SUSFS_LOGI("spoof maps ino/dev/name for redirected path: '%s'\n",
@@ -2355,7 +2379,7 @@ out_copy_to_user:
 }
 
 /* get susfs enabled features */
-static int copy_config_to_buf(const char *config_string, char *buf_ptr, size_t *copied_size, size_t bufsize) {
+static int __maybe_unused copy_config_to_buf(const char *config_string, char *buf_ptr, size_t *copied_size, size_t bufsize) {
 	size_t tmp_size = strlen(config_string);
 
 	*copied_size += tmp_size;
@@ -2369,8 +2393,8 @@ static int copy_config_to_buf(const char *config_string, char *buf_ptr, size_t *
 
 void susfs_get_enabled_features(void __user **user_info) {
 	struct st_susfs_enabled_features *info = (struct st_susfs_enabled_features *)kzalloc(sizeof(struct st_susfs_enabled_features), GFP_KERNEL);
-	char *buf_ptr = NULL;
-	size_t copied_size = 0;
+	char *buf_ptr __maybe_unused = NULL;
+	size_t copied_size __maybe_unused = 0;
 	int err = 0;
 
 	if (!info) {
@@ -2499,9 +2523,9 @@ struct watch_dir {
 	struct fsnotify_mark *mark;
 };
 
-static struct fsnotify_group *g;
+static struct fsnotify_group *susfs_fsnotify_group;
 
-static struct watch_dir g_watch = { .path = "/data/media/0", // we choose the underlying f2fs /data/media/0 instead of the FUSE /sdcard
+static struct watch_dir susfs_watch_dir_data_media_0 = { .path = "/data/media/0", // we choose the underlying f2fs /data/media/0 instead of the FUSE /sdcard
 									.mask = (FS_EVENT_ON_CHILD | FS_ISDIR | FS_OPEN_PERM) };
 
 static int add_mark_on_inode(struct inode *inode, u32 mask,
@@ -2520,17 +2544,17 @@ static void susfs_sdcard_cleanup_fn(struct work_struct *work)
 	SUSFS_LOGI("/sdcard is decrypted\n");
 	SUSFS_LOGI("cleaning up fsnotify sdcard watch\n");
 
-	grp = xchg(&g, NULL);
+	grp = xchg(&susfs_fsnotify_group, NULL);
 	if (grp)
 		fsnotify_destroy_group(grp);
 
-	inode = xchg(&g_watch.inode, NULL);
+	inode = xchg(&susfs_watch_dir_data_media_0.inode, NULL);
 	if (inode)
 		iput(inode);
 
-	if (g_watch.kpath.mnt) {
-		path_put(&g_watch.kpath);
-		memset(&g_watch.kpath, 0, sizeof(g_watch.kpath));
+	if (susfs_watch_dir_data_media_0.kpath.mnt) {
+		path_put(&susfs_watch_dir_data_media_0.kpath);
+		memset(&susfs_watch_dir_data_media_0.kpath, 0, sizeof(susfs_watch_dir_data_media_0.kpath));
 	}
 }
 
@@ -2545,6 +2569,7 @@ static int watch_one_dir(struct watch_dir *wd)
 	if (!wd->inode) {
 		SUSFS_LOGE("wd->inode is NULL\n");
 		path_put(&wd->kpath);
+		memset(&wd->kpath, 0, sizeof(wd->kpath));
 		return -ENOENT;
 	}
 	ihold(wd->inode);
@@ -2555,6 +2580,7 @@ static int watch_one_dir(struct watch_dir *wd)
 		iput(wd->inode);
 		wd->inode = NULL;
 		path_put(&wd->kpath);
+		memset(&wd->kpath, 0, sizeof(wd->kpath));
 		return ret;
 	}
 	SUSFS_LOGI("watching %s\n", wd->path);
@@ -2613,34 +2639,43 @@ static int add_mark_on_inode(struct inode *inode, u32 mask,
 
 /* From KernelSU */
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 18, 0)
-	fsnotify_init_mark(m, g);
+	fsnotify_init_mark(m, susfs_fsnotify_group);
 	m->mask = mask;
 	ret = fsnotify_add_inode_mark(m, inode, 0);
 #elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 12, 0)
-	fsnotify_init_mark(m, g);
+	fsnotify_init_mark(m, susfs_fsnotify_group);
 	m->mask = mask;
 	ret = fsnotify_add_mark(m, inode, NULL, 0);
 #else
 	fsnotify_init_mark(m, m_free);
 	m->mask = mask;
-	ret = fsnotify_add_mark(m, g, inode, NULL, 0);
+	ret = fsnotify_add_mark(m, susfs_fsnotify_group, inode, NULL, 0);
 #endif
 
-	if (ret) {
-		fsnotify_put_mark(m);
+	/* Drop caller's initial reference; group/connector holds its own on success. */
+	fsnotify_put_mark(m);
+	if (ret)
 		return -EINVAL;
-	}
-	*out = m;
+	*out = NULL;
 	return 0;
+}
+
+static void susfs_disable_sdcard_not_decrypted(void)
+{
+	SUSFS_LOGI("/sdcard is forcibly set decrypted\n");
+	if (static_key_enabled(&susfs_is_sdcard_android_data_not_decrypted))
+		static_branch_disable(&susfs_is_sdcard_android_data_not_decrypted);
 }
 
 static int susfs_sdcard_monitor_fn(void *data)
 {
 	struct cred *cred = prepare_creds();
+	struct fsnotify_group *grp;
 	int ret = 0;
 
 	if (!cred) {
 		SUSFS_LOGE("failed to prepare creds!\n");
+		susfs_disable_sdcard_not_decrypted();
 		return -ENOMEM;
 	}
 
@@ -2649,6 +2684,7 @@ static int susfs_sdcard_monitor_fn(void *data)
 
 	if (!susfs_is_current_ksu_domain()) {
 		SUSFS_LOGE("domain is not ksu, exiting the thread\n");
+		susfs_disable_sdcard_not_decrypted();
 		return -EINVAL;
 	}
 
@@ -2658,17 +2694,27 @@ static int susfs_sdcard_monitor_fn(void *data)
 	INIT_DELAYED_WORK(&sdcard_cleanup_dwork, susfs_sdcard_cleanup_fn);
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)
-	g = fsnotify_alloc_group(&fsnotify_ops, 0);
+	grp = fsnotify_alloc_group(&fsnotify_ops, 0);
 #else
-	g = fsnotify_alloc_group(&fsnotify_ops);
+	grp = fsnotify_alloc_group(&fsnotify_ops);
 #endif
-	if (IS_ERR(g)) {
-		return PTR_ERR(g);
+	if (IS_ERR(grp)) {
+		SUSFS_LOGE("failed to alloc fsnotify group (%ld)\n", PTR_ERR(grp));
+		susfs_disable_sdcard_not_decrypted();
+		return PTR_ERR(grp);
 	}
+	WRITE_ONCE(susfs_fsnotify_group, grp);
 
-	ret = watch_one_dir(&g_watch);
+	ret = watch_one_dir(&susfs_watch_dir_data_media_0);
 
 	SUSFS_LOGI("ret: %d\n", ret);
+	if (ret) {
+		grp = xchg(&susfs_fsnotify_group, NULL);
+		if (grp)
+			fsnotify_destroy_group(grp);
+		susfs_disable_sdcard_not_decrypted();
+		return ret;
+	}
 
 	return 0;
 }
@@ -2676,9 +2722,7 @@ static int susfs_sdcard_monitor_fn(void *data)
 void susfs_start_sdcard_monitor_fn(void) {
 	if (IS_ERR(kthread_run(susfs_sdcard_monitor_fn, NULL, "susfs_sdcard_monitor"))) {
 		SUSFS_LOGE("failed to create thread susfs_sdcard_monitor\n");
-		SUSFS_LOGI("/sdcard is forcibly set decrypted\n");
-		if (static_key_enabled(&susfs_is_sdcard_android_data_not_decrypted))
-			static_branch_disable(&susfs_is_sdcard_android_data_not_decrypted);
+		susfs_disable_sdcard_not_decrypted();
 	}
 }
 
